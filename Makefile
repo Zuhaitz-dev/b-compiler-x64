@@ -16,7 +16,7 @@ EXAMPLES_DIR = examples
 # Raylib settings
 RAYLIB_FLAGS = -lraylib -lGL -lm -lpthread -ldl -lrt -lX11
 
-all: $(COMPILER) $(LIB_OBJ) $(LIB_RAYB_OBJ)
+all: $(COMPILER) $(LIB_OBJ)
 
 $(OBJ_DIR):
 	mkdir -p $(OBJ_DIR)
@@ -31,11 +31,19 @@ $(LIB_RAYB_OBJ): $(SRC_DIR)/librayb.c | $(OBJ_DIR)
 	$(CC) $(CFLAGS) -c $< -o $@
 
 # Rule to compile any B file to an executable.
-# We now link with both libb and librayb by default to make it "just work".
-%: %.b $(COMPILER) $(LIB_OBJ) $(LIB_RAYB_OBJ) | $(OBJ_DIR)
+# It automatically detects if Raylib integration is needed by checking for 'b_InitWindow'.
+%: %.b $(COMPILER) $(LIB_OBJ) | $(OBJ_DIR)
+	@echo "Compiling B source: $<"
 	./$(COMPILER) $< > $(OBJ_DIR)/$(notdir $*).asm
 	$(NASM) $(NASMFLAGS) $(OBJ_DIR)/$(notdir $*).asm -o $(OBJ_DIR)/$(notdir $*).o
-	$(CC) -no-pie -nostartfiles $(OBJ_DIR)/$(notdir $*).o $(LIB_OBJ) $(LIB_RAYB_OBJ) $(RAYLIB_FLAGS) -o $*
+	@if grep -q "b_InitWindow" $<; then \
+		echo "Raylib detected, linking with Raylib integration..."; \
+		make $(LIB_RAYB_OBJ); \
+		$(CC) -no-pie -nostartfiles $(OBJ_DIR)/$(notdir $*).o $(LIB_OBJ) $(LIB_RAYB_OBJ) $(RAYLIB_FLAGS) -o $*; \
+	else \
+		echo "Linking with core B runtime..."; \
+		$(CC) -no-pie -nostartfiles $(OBJ_DIR)/$(notdir $*).o $(LIB_OBJ) -o $*; \
+	fi
 
 clean:
 	rm -f $(COMPILER)
