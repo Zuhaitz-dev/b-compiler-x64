@@ -1133,6 +1133,7 @@ AST_node_t *parse_top_level()
                 strcpy(node->left->lexeme, current_token.lexeme);
                 eat(TOK_NUM);
                 eat(TOK_RBRACE);
+                node->offset = 0;
             }
 
             curr->left = node;
@@ -2543,14 +2544,23 @@ void generate_code(AST_node_t *node)
         {
             emit("push %s ; Spilling potential arg %d", abi_regs[i], i + 1);
         }
-        current_offset = 48;
+        current_offset = 48; // 6 registers * 8 bytes
 
         AST_node_t *param = node->left;
         int param_idx = 0;
-        while (param && param_idx < 6)
+        while (param)
         {
             strcpy(sym_table[sym_count].name, param->left->lexeme);
-            sym_table[sym_count].offset = 48 - (param_idx * 8);
+            if (param_idx < 6)
+            {
+                sym_table[sym_count].offset = 48 - (param_idx * 8);
+            }
+            else
+            {
+                // Stack arguments are above the return address and saved RBP.
+                // [rbp + 16] is the 7th argument.
+                sym_table[sym_count].offset = -16 - ((param_idx - 6) * 8);
+            }
             sym_table[sym_count].type = SYM_LOCAL;
             sym_count++;
 
@@ -2572,12 +2582,44 @@ void generate_code(AST_node_t *node)
         int arg_count = 0;
         while (arg)
         {
-            generate_code(arg->left);
             arg_count++;
             arg = arg->right;
         }
 
-        for (int i = arg_count - 1; i >= 0; --i)
+        // x86-64 SysV ABI: arguments 1-6 in registers, rest on stack.
+        // Stack must be 16-byte aligned before the call...
+        int stack_args = arg_count > 6 ? arg_count - 6 : 0;
+        int padding = 0;
+        if (stack_args % 2 != 0)
+        {
+            padding = 1;
+            emit("push rax");
+        }
+
+        // Push stack arguments (7..n) in reverse order.
+        if (stack_args > 0)
+        {
+            for (int i = 0; i < stack_args; i++)
+            {
+                AST_node_t *target = node->left;
+                // Move to the (arg_count - i)th argument.
+                for (int j = 0; j < arg_count - 1 - i; j++)
+                {
+                    target = target->right;
+                }
+                generate_code(target->left);
+            }
+        }
+
+        int regs_to_push = arg_count > 6 ? 6 : arg_count;
+        arg = node->left;
+        for (int i = 0; i < regs_to_push; i++)
+        {
+            generate_code(arg->left);
+            arg = arg->right;
+        }
+
+        for (int i = regs_to_push - 1; i >= 0; --i)
         {
             emit("pop %s", abi_regs[i]);
         }
@@ -2586,6 +2628,12 @@ void generate_code(AST_node_t *node)
 
         emit("xor rax, rax ; For variadic functions.");
         emit("call %s", node->lexeme);
+
+        // Clean up stack arguments and padding.
+        if (stack_args + padding > 0)
+        {
+            emit("add rsp, %d", (stack_args + padding) * 8);
+        }
 
         // The return value lives in rax.
         emit("push rax");

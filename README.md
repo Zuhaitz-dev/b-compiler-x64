@@ -28,6 +28,7 @@ The `examples/` directory contains several B programs:
 - `hello.b`: A classic "Hello, World!" example.
 - `fib.b`: Generates the Fibonacci sequence.
 - `fact.b`: Calculates factorials from 1 to 10.
+- `game.b`: A "B-Pong" game showcase using Raylib.
 
 ## Implementation Details
 The compiler is written in C and generates NASM-compatible assembly. It uses a 64-bit word size (8 bytes), so packed chars (`'abcd'`) can contain 8 chars (or 10 BCD chars). This defers from the manual for simple hardware reasons.
