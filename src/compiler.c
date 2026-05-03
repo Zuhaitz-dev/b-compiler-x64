@@ -581,7 +581,10 @@ token_t get_next_token()
             sprintf(buffer, "%llu", bcd_value);
             return make_token(TOK_NUM, buffer);
         }
+        default:
+            break;
         }
+        break;
     // Same same but different.
     case '`':
     {

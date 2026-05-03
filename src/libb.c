@@ -64,6 +64,7 @@ long b_char(long b_str_addr, long index)
 
 long b_rlsevec(long b_addr, long n)
 {
+    (void)n;
     void *physical_ptr = (void *)(b_addr * 8);
     free(physical_ptr);
     return 0;
