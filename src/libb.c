@@ -15,20 +15,20 @@ long b_print(long b_str_ptr)
     {
         unsigned long long current_word = b_string_memory[word_idx];
 
-        for (int i = 7; i >= 0; i--)
+        for (int i = 0; i <= 7; i++)
         {
             char c = (current_word >> (i * 8)) & 0xFF;
-            c_buffer[c_idx++] = c;
-
             if (c == '\0')
             {
                 done = 1;
                 break;
             }
+            c_buffer[c_idx++] = c;
         }
         word_idx++;
     }
 
+    c_buffer[c_idx] = '\0';
     printf("%s", c_buffer);
 
     return 0;

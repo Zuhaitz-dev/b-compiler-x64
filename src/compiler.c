@@ -29,6 +29,8 @@ typedef enum
 } error_type_t;
 
 noreturn void compile_error(error_type_t err_type, const char *format, ...);
+void emit(const char *format, ...);
+void emit_label(const char *format, ...);
 
 // Lexer moment: because we don't eat raw, we like our tokens well done.
 
