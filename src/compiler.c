@@ -16,9 +16,21 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <ctype.h>
+#include <unistd.h>
+#include <stdbool.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdnoreturn.h>
+
+bool g_use_color = false;
+
+#define RED_COLOR (g_use_color ? "\033[31m" : "")
+#define RESET_COLOR (g_use_color ? "\033[0m" : "")
+
+void color_init()
+{
+    g_use_color = isatty(STDOUT_FILENO) && NULL == getenv("NO_COLOR");
+}
 
 typedef enum
 {
@@ -156,7 +168,7 @@ token_t get_next_token()
 {
     // First we deal with spaces. We just ignore them.
     // I think some languages do not ignore them... Imagine that chaos.
-    while (1)
+    while (true)
     {
         if ('\0' == *source_code)
         {
@@ -886,8 +898,7 @@ noreturn void compile_error(error_type_t err_type, const char *format, ...)
         break;
     }
 
-    // TODO: I might add colors as macros.
-    fprintf(stderr, "\n\033[1;31m[%s | Line %d]\033[0m ", type_str, current_line);
+    fprintf(stderr, "\n%s[%s | Line %d]%s ", RED_COLOR, type_str, current_line, RESET_COLOR);
 
     va_list args;
     va_start(args, format);
@@ -2851,6 +2862,8 @@ int main(int argc, char **argv)
         printf("Usage: %s <source_file.b>\n", argv[0]);
         return EXIT_FAILURE;
     }
+
+    color_init();
 
     char *file_contents = read_file(argv[1]);
     source_code = file_contents;
