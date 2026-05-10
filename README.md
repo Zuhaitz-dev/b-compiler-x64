@@ -31,7 +31,7 @@ The `examples/` directory contains several B programs:
 - `game.b`: A "B-Pong" game showcase using Raylib.
 
 ## Implementation Details
-The compiler is written in C and generates NASM-compatible assembly. It uses a 64-bit word size (8 bytes), so packed chars (`'abcd'`) can contain 8 chars (or 10 BCD chars). This defers from the manual for simple hardware reasons.
+The compiler is written in C and generates NASM-compatible assembly. It uses a 64-bit word size (8 bytes), so packed chars (`'abcd'`) can contain 8 chars (or 10 6-bit BCD chars). This defers from the manual for simple hardware reasons.
 
 Strings in B use a `*` escape character (like `*n` for newline) instead of the modern `\`.
 

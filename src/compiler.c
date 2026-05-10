@@ -923,134 +923,403 @@ void eat(token_type_t type)
     }
 }
 
-AST_node_t *parse_statement();
-AST_node_t *parse_assignment();
-AST_node_t *parse_block();
-AST_node_t *parse_ternary();
+// Source: https://www.thinkage.ca/gcos/expl/b/manu/manu.html#AppendixB
+typedef enum
+{
+    PREC_NONE = 0,
+    PREC_ASSIGNMENT,     // = += -= etc. [RL]
+    PREC_TERNARY,        // ?: [RL]
+    PREC_LOGICAL_OR,     // || [LR]
+    PREC_LOGICAL_AND,    // && [LR]
+    PREC_RELATIONAL,     // == != > < <= >= [LR]
+    PREC_ADDITIVE,       // + - [LR]
+    PREC_MULTIPLICATIVE, // * / % [LR]
+    PREC_BITWISE_OR,     // | [LR]
+    PREC_BITWISE_XOR,    // ^ [LR]
+    PREC_BITWISE_AND,    // & [LR]
+    PREC_SHIFT,          // >> << [LR]
+    PREC_UNARY,          // ++ -- * & - ! ~ [RL]
+    PREC_CALL,           // arr[expr] func(args) postfix ++/-- [LR]
+    PREC_PRIMARY         // name const (expr)
+} precedence_t;
 
-// Parse numbers or variables: Primary -> ID | NUM
-AST_node_t *parse_primary()
+static int get_infix_precedence(token_type_t type)
+{
+    switch (type)
+    {
+    // 1 - Assignment [RL]
+    case TOK_ASSIGN:
+    case TOK_ADD_ASSIGN:
+    case TOK_SUB_ASSIGN:
+    case TOK_MUL_ASSIGN:
+    case TOK_DIV_ASSIGN:
+    case TOK_MOD_ASSIGN:
+    case TOK_AND_ASSIGN:
+    case TOK_OR_ASSIGN:
+    case TOK_XOR_ASSIGN:
+    case TOK_LSHIFT_ASSIGN:
+    case TOK_RSHIFT_ASSIGN:
+        return PREC_ASSIGNMENT;
+
+    // 2 - Ternary [RL]
+    case TOK_QUESTION:
+        return PREC_TERNARY;
+
+    // 3 - Logical OR [LR]
+    case TOK_LOGICAL_OR:
+        return PREC_LOGICAL_OR;
+
+    // 4 - Logical AND [LR]
+    case TOK_LOGICAL_AND:
+        return PREC_LOGICAL_AND;
+
+    // 5 - Relational & Equality [LR]
+    case TOK_EQ:
+    case TOK_NEQ:
+    case TOK_LT:
+    case TOK_GT:
+    case TOK_LTE:
+    case TOK_GTE:
+        return PREC_RELATIONAL;
+
+    // 6 - Additive [LR]
+    case TOK_PLUS:
+    case TOK_MINUS:
+        return PREC_ADDITIVE;
+
+    // 7 - Multiplicative [LR]
+    case TOK_STAR:
+    case TOK_SLASH:
+    case TOK_MOD:
+        return PREC_MULTIPLICATIVE;
+
+    // 8 - Bitwise OR [LR]
+    case TOK_OR:
+        return PREC_BITWISE_OR;
+
+    // 9 - Bitwise XOR [LR]
+    case TOK_XOR:
+        return PREC_BITWISE_XOR;
+
+    // 10. Bitwise AND [LR]
+    case TOK_AMPERSAND:
+        return PREC_BITWISE_AND;
+
+    // 11 - Shift [LR]
+    case TOK_LSHIFT:
+    case TOK_RSHIFT:
+        return PREC_SHIFT;
+
+    // 12 - Postfix / Calls / Subscripts [LR]
+    case TOK_LPAREN: // func()
+    case TOK_LBRACK: // arr[]
+    case TOK_INC:    // x++
+    case TOK_DEC:    // x--
+        return PREC_CALL;
+
+    default:
+        return PREC_NONE;
+    }
+}
+
+// This is for our Pratt parser (for operator precendence).
+AST_node_t *parse_expr(int precedence);
+AST_node_t *parse_prefix(void);
+AST_node_t *parse_infix(AST_node_t *left);
+
+AST_node_t *parse_expr(int precedence)
+{
+    // Every expression starts with a prefix like a number, variable, or unary op.
+    AST_node_t *left = parse_prefix();
+
+    // If it's an infix operator with a higher binding power then we let
+    // it pull the left node into itself...
+    while (precedence < get_infix_precedence(current_token.type))
+    {
+        left = parse_infix(left);
+    }
+
+    return left;
+}
+
+AST_node_t *parse_prefix(void)
 {
     AST_node_t *node = create_node(AST_UNKNOWN);
 
-    if (TOK_ID == current_token.type)
+    switch (current_token.type)
     {
-        char name[LEXEME_LENGTH];
-        strcpy(name, current_token.lexeme);
-        eat(TOK_ID);
-
-        // Is it a function call?
-        if (TOK_LPAREN == current_token.type)
-        {
-            eat(TOK_LPAREN);
-            AST_node_t *func_call = create_node(AST_FUNC_CALL);
-            strcpy(func_call->lexeme, name);
-
-            AST_node_t *arg_head = NULL;
-            AST_node_t *current_arg = NULL;
-
-            // Time to parse the arguments.
-            while (TOK_RPAREN != current_token.type)
-            {
-                AST_node_t *new_arg = create_node(AST_UNKNOWN);
-                new_arg->left = parse_assignment();
-
-                if (!arg_head)
-                {
-                    arg_head = new_arg;
-                }
-                if (current_arg)
-                {
-                    current_arg->right = new_arg;
-                }
-                current_arg = new_arg;
-
-                if (TOK_COMMA == current_token.type)
-                {
-                    eat(TOK_COMMA);
-                }
-            }
-
-            eat(TOK_RPAREN);
-            func_call->left = arg_head;
-            return func_call;
-        }
-
-        // It's just a normal variable ID...
+    // Literals and variables.
+    case TOK_ID:
         node->type = AST_ID;
-        strcpy(node->lexeme, name);
-    }
-    else if (TOK_NUM == current_token.type || TOK_CHAR == current_token.type ||
-             TOK_STRING == current_token.type)
-    {
-        if (TOK_STRING == current_token.type)
+        strcpy(node->lexeme, current_token.lexeme);
+        advance();
+        return node;
+
+    case TOK_NUM:
+    case TOK_CHAR:
+        node->type = AST_NUM;
+        strcpy(node->lexeme, current_token.lexeme);
+        advance();
+        return node;
+
+    case TOK_STRING:
+        node->type = AST_STRING;
+        strcpy(node->lexeme, current_token.lexeme);
+        advance();
+        return node;
+
+    // Grouping.
+    case TOK_LPAREN:
+        advance();
+        free(node);                   // The node from above is not necessary for this case.
+        node = parse_expr(PREC_NONE); // Always start from lowest precendence.
+        eat(TOK_RPAREN);
+        return node;
+
+    // Prefix unary operators.
+    case TOK_INC:
+        advance();
+        node->type = AST_PRE_INC;
+        node->left = parse_expr(PREC_UNARY);
+        return node;
+
+    case TOK_DEC:
+        advance();
+        node->type = AST_PRE_DEC;
+        node->left = parse_expr(PREC_UNARY);
+        return node;
+
+    case TOK_AMPERSAND:
+        advance();
+        node->type = AST_ADDR;
+        if (TOK_ID == current_token.type)
         {
-            node->type = AST_STRING;
             strcpy(node->lexeme, current_token.lexeme);
-            eat(TOK_STRING);
+            eat(TOK_ID);
+            return node;
         }
         else
         {
-            node->type = AST_NUM;
-            strcpy(node->lexeme, current_token.lexeme);
+            compile_error(ERR_SYNTAX, "'&' must be followed by a variable");
+        }
 
-            if (TOK_NUM == current_token.type)
+    case TOK_STAR:
+        advance();
+        node->type = AST_DEREF;
+        node->left = parse_expr(PREC_UNARY);
+        return node;
+
+    case TOK_MINUS:
+        advance();
+        node->type = AST_NEG;
+        node->left = parse_expr(PREC_UNARY);
+        return node;
+
+    case TOK_NOT:
+        advance();
+        node->type = AST_NOT;
+        node->left = parse_expr(PREC_UNARY);
+        return node;
+
+    case TOK_COMPLEMENT:
+        advance();
+        node->type = AST_COMPLEMENT;
+        node->left = parse_expr(PREC_UNARY);
+        return node;
+
+    default:
+        compile_error(ERR_SYNTAX, "Expected expression prefix, but got '%s'", current_token.lexeme);
+    }
+}
+
+AST_node_t *parse_infix(AST_node_t *left)
+{
+    // Saving before advancing.
+    token_t op_token = current_token;
+    int precedence = get_infix_precedence(op_token.type);
+
+    advance();
+
+    // Postfix operators.
+    if (TOK_INC == op_token.type || TOK_DEC == op_token.type)
+    {
+        AST_node_t *node = create_node(TOK_INC == op_token.type ? AST_POST_INC : AST_POST_DEC);
+        node->left = left;
+        return node;
+    }
+
+    if (TOK_LPAREN == op_token.type)
+    {
+        // Function call.
+        AST_node_t *func_call = create_node(AST_FUNC_CALL);
+
+        if (AST_ID == left->type)
+        {
+            strcpy(func_call->lexeme, left->lexeme);
+            free(left); // We transfer the name to the call node itself...
+        }
+        else
+        {
+            compile_error(ERR_SEMANTIC, "Cannot call non-identifier");
+        }
+
+        AST_node_t *arg_head = NULL;
+        AST_node_t *current_arg = NULL;
+
+        while (TOK_RPAREN != current_token.type)
+        {
+            AST_node_t *new_arg = create_node(AST_UNKNOWN);
+            new_arg->left = parse_expr(PREC_ASSIGNMENT);
+
+            if (!arg_head)
             {
-                eat(TOK_NUM);
+                arg_head = new_arg;
             }
-            else
+            if (current_arg)
             {
-                eat(TOK_CHAR);
+                current_arg->right = new_arg;
+            }
+            current_arg = new_arg;
+
+            if (TOK_COMMA == current_token.type)
+            {
+                advance();
             }
         }
-    }
-    else if (TOK_LPAREN == current_token.type)
-    {
-        eat(TOK_LPAREN);
-        free(node);
-        node = parse_assignment();
         eat(TOK_RPAREN);
-    }
-    else
-    {
-        compile_error(ERR_SYNTAX, "Expected ID or NUM, but got '%s'", current_token.lexeme);
+        func_call->left = arg_head;
+        return func_call;
     }
 
-    // vec[i] becomes *(vec + i) directly in the AST.
-    while (TOK_LBRACK == current_token.type)
+    if (TOK_LBRACK == op_token.type)
     {
-        eat(TOK_LBRACK);
-        AST_node_t *index = parse_assignment();
+        // Array subscript: arr[index] -> *(arr + index)
+        AST_node_t *index = parse_expr(PREC_NONE);
         eat(TOK_RBRACK);
 
         AST_node_t *add_node = create_node(AST_BINOP);
         add_node->op = '+';
-        add_node->left = node;
+        add_node->left = left;
         add_node->right = index;
 
         AST_node_t *deref_node = create_node(AST_DEREF);
         deref_node->left = add_node;
-
-        node = deref_node;
+        return deref_node;
     }
 
-    if (TOK_INC == current_token.type)
+    // Ternary operator ?: (right-associative)
+    if (TOK_QUESTION == op_token.type)
     {
-        eat(TOK_INC);
-        AST_node_t *inc = create_node(AST_POST_INC);
-        inc->left = node;
-        node = inc;
-    }
-    else if (TOK_DEC == current_token.type)
-    {
-        eat(TOK_DEC);
-        AST_node_t *dec = create_node(AST_POST_DEC);
-        dec->left = node;
-        node = dec;
+        AST_node_t *node = create_node(AST_TERNARY);
+        node->left = left;                    // Condition.
+        node->middle = parse_expr(PREC_NONE); // True branch.
+        eat(TOK_COLON);
+        node->right = parse_expr(precedence - 1); // False branch.
+        return node;
     }
 
+    // Assignments (right-associative)
+    if (op_token.type == TOK_ASSIGN || (op_token.type >= TOK_ADD_ASSIGN && op_token.type <= TOK_RSHIFT_ASSIGN))
+    {
+        AST_node_t *node;
+
+        if (TOK_ASSIGN == op_token.type)
+        {
+            node = create_node(AST_ASSIGN);
+        }
+        else
+        {
+            node = create_node(AST_COMPOUND_ASSIGN);
+            switch (op_token.type)
+            {
+            case TOK_ADD_ASSIGN:
+                node->op = '+';
+                break;
+            case TOK_SUB_ASSIGN:
+                node->op = '-';
+                break;
+            case TOK_MUL_ASSIGN:
+                node->op = '*';
+                break;
+            case TOK_DIV_ASSIGN:
+                node->op = '/';
+                break;
+            case TOK_MOD_ASSIGN:
+                node->op = '%';
+                break;
+            case TOK_AND_ASSIGN:
+                node->op = '&';
+                break;
+            case TOK_OR_ASSIGN:
+                node->op = '|';
+                break;
+            case TOK_XOR_ASSIGN:
+                node->op = '^';
+                break;
+            case TOK_LSHIFT_ASSIGN:
+                node->op = 'L';
+                break;
+            case TOK_RSHIFT_ASSIGN:
+                node->op = 'R';
+                break;
+            default:
+                break;
+            }
+        }
+
+        // We enforce that the left side is an lvalue...
+        if (left->type != AST_ID && left->type != AST_DEREF)
+        {
+            compile_error(ERR_SEMANTIC, "Invalid left-hand side of assignment");
+        }
+
+        node->left = left;
+        node->right = parse_expr(precedence - 1);
+        return node;
+    }
+
+    // Binary math, bitwise, logical, relational (left-associative)
+    AST_node_t *node = NULL;
+
+    if (TOK_LOGICAL_AND == op_token.type)
+    {
+        node = create_node(AST_LOGICAL_AND);
+    }
+    else if (TOK_LOGICAL_OR == op_token.type)
+    {
+        node = create_node(AST_LOGICAL_OR);
+    }
+    else if (op_token.type == TOK_EQ || op_token.type == TOK_NEQ || op_token.type == TOK_LT ||
+             op_token.type == TOK_GT || op_token.type == TOK_LTE || op_token.type == TOK_GTE)
+    {
+        node = create_node(AST_CMP);
+        strcpy(node->lexeme, op_token.lexeme);
+    }
+    else
+    {
+        // Standard binary ops (+, -, *, /, %, &, |, ^, <<, >>)
+        node = create_node(AST_BINOP);
+        if (TOK_LSHIFT == op_token.type)
+        {
+            node->op = 'L';
+        }
+        else if (TOK_RSHIFT == op_token.type)
+        {
+            node->op = 'R';
+        }
+        else
+        {
+            node->op = op_token.lexeme[0];
+        }
+    }
+
+    node->left = left;
+    node->right = parse_expr(precedence); // Left-Associative
     return node;
 }
+
+AST_node_t *parse_statement();
+AST_node_t *parse_block();
 
 AST_node_t *parse_top_level()
 {
@@ -1171,185 +1440,6 @@ AST_node_t *parse_top_level()
     }
 }
 
-// Parse unary operators: Unary -> '&' ID | '*' Unary | Primary
-AST_node_t *parse_unary()
-{
-    if (TOK_INC == current_token.type)
-    {
-        eat(TOK_INC);
-        AST_node_t *node = create_node(AST_PRE_INC);
-        node->left = parse_unary();
-        return node;
-    }
-    else if (TOK_DEC == current_token.type)
-    {
-        eat(TOK_DEC);
-        AST_node_t *node = create_node(AST_PRE_DEC);
-        node->left = parse_unary();
-        return node;
-    }
-    else if (TOK_AMPERSAND == current_token.type)
-    {
-        eat(TOK_AMPERSAND);
-        AST_node_t *node = create_node(AST_ADDR);
-
-        if (TOK_ID == current_token.type)
-        {
-            strcpy(node->lexeme, current_token.lexeme);
-            eat(TOK_ID);
-            return node;
-        }
-        else
-        {
-            compile_error(ERR_SYNTAX, "'&' must be followed by a variable");
-        }
-    }
-    else if (TOK_STAR == current_token.type)
-    {
-        eat(TOK_STAR);
-        AST_node_t *node = create_node(AST_DEREF);
-        node->left = parse_unary(); // We might have '**p'.
-        return node;
-    }
-    else if (TOK_MINUS == current_token.type)
-    {
-        eat(TOK_MINUS);
-        AST_node_t *node = create_node(AST_NEG);
-        node->left = parse_unary();
-        return node;
-    }
-    else if (TOK_NOT == current_token.type)
-    {
-        eat(TOK_NOT);
-        AST_node_t *node = create_node(AST_NOT);
-        node->left = parse_unary();
-        return node;
-    }
-    else if (TOK_COMPLEMENT == current_token.type)
-    {
-        eat(TOK_COMPLEMENT);
-        AST_node_t *node = create_node(AST_COMPLEMENT);
-        node->left = parse_unary();
-        return node;
-    }
-
-    // fall thorugh to primary.
-    return parse_primary();
-}
-
-// Parse terms (high precedence): Term -> Unary ( ('*' | '/') Unary )*
-AST_node_t *parse_term()
-{
-    AST_node_t *left = parse_unary();
-
-    while (TOK_STAR == current_token.type || TOK_SLASH == current_token.type ||
-           TOK_MOD == current_token.type)
-    {
-        AST_node_t *op_node = create_node(AST_BINOP);
-        op_node->op = current_token.lexeme[0];
-
-        if (TOK_STAR == current_token.type)
-        {
-            eat(TOK_STAR);
-        }
-        else if (TOK_SLASH == current_token.type)
-        {
-            eat(TOK_SLASH);
-        }
-        else
-        {
-            eat(TOK_MOD);
-        }
-
-        op_node->left = left;
-        op_node->right = parse_unary();
-        left = op_node;
-    }
-    return left;
-}
-
-// Parse math (low precendence): Expression -> Term ( ('+' | '-') Term )*
-AST_node_t *parse_expression()
-{
-    AST_node_t *left = parse_term();
-
-    while (TOK_PLUS == current_token.type || TOK_MINUS == current_token.type)
-    {
-        AST_node_t *op_node = create_node(AST_BINOP);
-        op_node->op = current_token.lexeme[0];
-
-        if (TOK_PLUS == current_token.type)
-        {
-            eat(TOK_PLUS);
-        }
-        else
-        {
-            eat(TOK_MINUS);
-        }
-
-        op_node->left = left;
-        op_node->right = parse_term();
-
-        left = op_node; // Chain them together for multiple operations! :D
-    }
-    return left;
-}
-
-// Hooking in bitwise and shifts properly
-AST_node_t *parse_bitwise()
-{
-    AST_node_t *left = parse_expression();
-    while (TOK_AMPERSAND == current_token.type || TOK_OR == current_token.type ||
-           TOK_XOR == current_token.type || TOK_NOT == current_token.type ||
-           TOK_LSHIFT == current_token.type || TOK_RSHIFT == current_token.type)
-    {
-        AST_node_t *op_node = create_node(AST_BINOP);
-        if (TOK_LSHIFT == current_token.type)
-        {
-            strcpy(op_node->lexeme, "<<");
-            op_node->op = 'L';
-        }
-        else if (TOK_RSHIFT == current_token.type)
-        {
-            strcpy(op_node->lexeme, ">>");
-            op_node->op = 'R';
-        }
-        else
-        {
-            op_node->op = current_token.lexeme[0];
-        }
-
-        advance();
-        op_node->left = left;
-        op_node->right = parse_expression();
-        left = op_node;
-    }
-    return left;
-}
-
-// Parse comparisons... ( '==' | '!=' | '<' | '>' ) Expression.
-AST_node_t *parse_comparison()
-{
-    AST_node_t *left = parse_bitwise();
-
-    if (TOK_EQ == current_token.type || TOK_NEQ == current_token.type ||
-        TOK_LT == current_token.type || TOK_GT == current_token.type ||
-        TOK_LTE == current_token.type || TOK_GTE == current_token.type)
-    {
-        AST_node_t *op_node = create_node(AST_CMP);
-        strcpy(op_node->lexeme, current_token.lexeme);
-
-        advance();
-
-        op_node->left = left;
-        op_node->right = parse_bitwise();
-        return op_node;
-    }
-
-    return left; // If there's no comparison, let's just return
-                 // the math expression.
-}
-
 // Parse a block of statements wrapped in {}...
 AST_node_t *parse_block()
 {
@@ -1372,134 +1462,6 @@ AST_node_t *parse_block()
 
     eat(TOK_RBRACE);
     return block;
-}
-
-AST_node_t *parse_logical_and()
-{
-    AST_node_t *left = parse_comparison();
-    while (TOK_LOGICAL_AND == current_token.type)
-    {
-        AST_node_t *op_node = create_node(AST_LOGICAL_AND);
-        advance();
-        op_node->left = left;
-        op_node->right = parse_comparison();
-        left = op_node;
-    }
-    return left;
-}
-
-AST_node_t *parse_logical_or()
-{
-    AST_node_t *left = parse_logical_and();
-    while (TOK_LOGICAL_OR == current_token.type)
-    {
-        AST_node_t *op_node = create_node(AST_LOGICAL_OR);
-        advance();
-        op_node->left = left;
-        op_node->right = parse_logical_and();
-        left = op_node;
-    }
-    return left;
-}
-
-// Parse ternary conditionals: Ternary -> Comparison ( '?' Ternary ':' Ternary )*
-AST_node_t *parse_ternary()
-{
-    AST_node_t *left = parse_logical_or();
-
-    if (TOK_QUESTION == current_token.type)
-    {
-        eat(TOK_QUESTION);
-        AST_node_t *node = create_node(AST_TERNARY);
-        node->left = left; // Condition
-
-        // True branch.
-        node->middle = parse_ternary();
-
-        eat(TOK_COLON);
-
-        // False branch.
-        node->right = parse_ternary();
-
-        return node;
-    }
-
-    return left;
-}
-
-// Parse assignments (lowest precendence): Assignment -> comparison ( '=' Assignment )*
-AST_node_t *parse_assignment()
-{
-    AST_node_t *left = parse_ternary();
-
-    if (TOK_ASSIGN == current_token.type ||
-        (current_token.type >= TOK_ADD_ASSIGN && current_token.type <= TOK_RSHIFT_ASSIGN))
-    {
-        token_type_t op_type = current_token.type;
-        eat(op_type);
-
-        AST_node_t *node;
-
-        if (TOK_ASSIGN == op_type)
-        {
-            node = create_node(AST_ASSIGN);
-        }
-        else
-        {
-            node = create_node(AST_COMPOUND_ASSIGN);
-            switch (op_type)
-            {
-            case TOK_ADD_ASSIGN:
-                node->op = '+';
-                break;
-            case TOK_SUB_ASSIGN:
-                node->op = '-';
-                break;
-            case TOK_MUL_ASSIGN:
-                node->op = '*';
-                break;
-            case TOK_DIV_ASSIGN:
-                node->op = '/';
-                break;
-            case TOK_MOD_ASSIGN:
-                node->op = '%';
-                break;
-            case TOK_AND_ASSIGN:
-                node->op = '&';
-                break;
-            case TOK_OR_ASSIGN:
-                node->op = '|';
-                break;
-            case TOK_XOR_ASSIGN:
-                node->op = '^';
-                break;
-            // As it is a char type field, we use 'L' and 'R'.
-            case TOK_LSHIFT_ASSIGN:
-                node->op = 'L';
-                break;
-            case TOK_RSHIFT_ASSIGN:
-                node->op = 'R';
-                break;
-            default:
-                break;
-                // No need to implement this, we already filter them earlier.
-            }
-        }
-
-        // Enforce that the left side is actually a lvalue.
-        if (left->type != AST_ID && left->type != AST_DEREF)
-        {
-            compile_error(ERR_SEMANTIC, "Invalid left-hand side of assignment");
-        }
-
-        node->left = left;
-        // This makes assignment right-associative, allowing things like x = y = 5;
-        node->right = parse_assignment();
-
-        return node;
-    }
-
-    return left;
 }
 
 // Parse a statement, duh. ('auto x;' or 'x = 10 + 20;').
@@ -1550,7 +1512,7 @@ AST_node_t *parse_statement()
         eat(TOK_LPAREN);
 
         AST_node_t *node = create_node(AST_IF);
-        node->left = parse_assignment();
+        node->left = parse_expr(PREC_NONE);
 
         eat(TOK_RPAREN);
 
@@ -1586,7 +1548,7 @@ AST_node_t *parse_statement()
         eat(TOK_LPAREN);
 
         AST_node_t *node = create_node(AST_WHILE);
-        node->left = parse_assignment();
+        node->left = parse_expr(PREC_NONE);
 
         eat(TOK_RPAREN);
 
@@ -1607,11 +1569,11 @@ AST_node_t *parse_statement()
         eat(TOK_LPAREN);
         AST_node_t *node = create_node(AST_FOR);
 
-        node->left = parse_assignment(); // Init.
+        node->left = parse_expr(PREC_NONE); // Init.
         eat(TOK_SEMI);
-        node->middle = parse_assignment(); // condition.
+        node->middle = parse_expr(PREC_NONE); // condition.
         eat(TOK_SEMI);
-        node->right = parse_assignment(); // Increment.
+        node->right = parse_expr(PREC_NONE); // Increment.
         eat(TOK_RPAREN);
 
         if (TOK_LBRACE == current_token.type)
@@ -1682,7 +1644,7 @@ AST_node_t *parse_statement()
         eat(TOK_SWITCH);
         eat(TOK_LPAREN);
         AST_node_t *node = create_node(AST_SWITCH);
-        node->left = parse_assignment();
+        node->left = parse_expr(PREC_NONE);
         eat(TOK_RPAREN);
 
         if (TOK_LBRACE == current_token.type)
@@ -1706,7 +1668,7 @@ AST_node_t *parse_statement()
         // Yes, TODO.
         if (TOK_SEMI != current_token.type)
         {
-            node->left = parse_assignment();
+            node->left = parse_expr(PREC_NONE);
         }
         eat(TOK_SEMI);
         return node;
@@ -1762,7 +1724,7 @@ AST_node_t *parse_statement()
     }
     else
     {
-        AST_node_t *expr = parse_assignment();
+        AST_node_t *expr = parse_expr(PREC_NONE);
 
         if (AST_ID == expr->type && TOK_COLON == current_token.type)
         {
